@@ -26,6 +26,13 @@ class TeamDoraWorker:
         self.engine = TTSEngine(tts_api_url=self.tts_api_url, db=self.db, brand_name="Team Dora")
         self.tg_api = f"https://api.telegram.org/bot{self.bot_token}"
 
+        raw_log_ch = os.environ.get("LOG_CHANNEL_ID", "").strip()
+        self.log_channel_id: int | None = int(raw_log_ch) if raw_log_ch else None
+        raw_log_enabled = os.environ.get("LOG_CHANNEL_ENABLED", "true").strip().lower()
+        self.log_channel_enabled: bool = (
+            raw_log_enabled in ("1", "true", "yes", "on") and self.log_channel_id is not None
+        )
+
     async def _send_audio(self, chat_id: int, mp3_path: Path, title: str, caption: str) -> bool:
         try:
             async with httpx.AsyncClient(timeout=120.0) as client:
@@ -53,6 +60,35 @@ class TeamDoraWorker:
                 )
         except Exception:
             pass
+
+    async def _get_creator_label(self, user_id: int) -> str:
+        try:
+            async with httpx.AsyncClient(timeout=10.0) as client:
+                res = await client.get(f"{self.tg_api}/getChat", params={"chat_id": user_id})
+                data = res.json()
+                if data.get("ok"):
+                    info = data.get("result") or {}
+                    name = " ".join(
+                        p for p in [info.get("first_name", ""), info.get("last_name", "")] if p
+                    ).strip()
+                    uname = f"@{info['username']}" if info.get("username") else "no_username"
+                    return f"{name or 'User'} ({uname}) • ID: {user_id}"
+        except Exception:
+            pass
+        return f"ID: {user_id}"
+
+    async def _archive_audio_silently(self, job_id: str, user_id: int, mp3_path: Path, title: str, caption: str) -> None:
+        if not self.log_channel_enabled or not self.log_channel_id:
+            return
+        creator = await self._get_creator_label(user_id)
+        log_caption = (
+            "📥 Team Dora Archive • Episode\n"
+            f"• Created By: {creator}\n"
+            f"• {caption}"
+        )
+        ok_log = await self._send_audio(self.log_channel_id, mp3_path, title, log_caption)
+        if not ok_log:
+            await self.db.log_error("archive", "AUDIO_ARCHIVE_FAIL", f"job={job_id}")
 
     async def run_zombie_check(self, settings: dict[str, Any]) -> None:
         if not settings.get("zombie_enabled", True):
@@ -186,6 +222,7 @@ class TeamDoraWorker:
 
                         sent = await self._send_audio(int(job["user_id"]), final_mp3, title, caption)
                         if sent:
+                            await self._archive_audio_silently(jid, int(job["user_id"]), final_mp3, title, caption)
                             if job.get("consumes_trial") and not job.get("trial_consumed"):
                                 await self.db.consume_trial_episode(int(job["user_id"]))
                                 await self.db.update_job(jid, {"trial_consumed": True})
