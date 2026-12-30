@@ -1,0 +1,45 @@
+name: Team Dora Audio Worker
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "Worker run mode: audio | zombie"
+        required: false
+        default: "audio"
+  schedule:
+    # Periodic fallback + 24h zombie dead-key check
+    - cron: "*/15 * * * *"
+
+concurrency:
+  group: team-dora-worker-${{ github.event.inputs.mode || 'default' }}
+  cancel-in-progress: false
+
+jobs:
+  run-worker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install FFmpeg
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+
+      - name: Install Python dependencies
+        run: pip install -q -r requirements.txt
+
+      - name: Run Team Dora Worker
+        env:
+          BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
+          OWNER_ID: ${{ secrets.OWNER_ID }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
+          TTS_API_URL: ${{ secrets.TTS_API_URL }}
+          WORKER_MODE: ${{ github.event.inputs.mode || 'auto' }}
+        run: python -m app.worker_github
