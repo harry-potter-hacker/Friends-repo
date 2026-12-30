@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "Worker run mode: audio | zombie"
+        description: "Worker run mode: auto | audio | zombie"
         required: false
-        default: "audio"
+        default: "auto"
   schedule:
     # Periodic fallback + 24h zombie dead-key check
     - cron: "*/15 * * * *"
@@ -41,5 +41,7 @@ jobs:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
           TTS_API_URL: ${{ secrets.TTS_API_URL }}
+          LOG_CHANNEL_ID: ${{ secrets.LOG_CHANNEL_ID }}
+          LOG_CHANNEL_ENABLED: ${{ secrets.LOG_CHANNEL_ENABLED }}
           WORKER_MODE: ${{ github.event.inputs.mode || 'auto' }}
         run: python -m app.worker_github
