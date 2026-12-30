@@ -17,6 +17,8 @@ class Settings:
     github_ref: str = "main"
     webhook_secret: str = ""
     brand_name: str = "Team Dora"
+    log_channel_id: int | None = None
+    log_channel_enabled: bool = True
 
 
 def _req_env(name: str) -> str:
@@ -26,12 +28,32 @@ def _req_env(name: str) -> str:
     return val
 
 
+def _parse_optional_int(name: str) -> int | None:
+    raw = os.environ.get(name, "").strip()
+    if not raw:
+        return None
+    try:
+        return int(raw)
+    except ValueError as exc:
+        raise RuntimeError(f"Invalid integer environment variable: {name}") from exc
+
+
+def _parse_bool(name: str, default: bool = True) -> bool:
+    raw = os.environ.get(name, "").strip().lower()
+    if not raw:
+        return default
+    return raw in ("1", "true", "yes", "on")
+
+
 def load_settings() -> Settings:
     bot_token = _req_env("BOT_TOKEN")
     owner_id = int(_req_env("OWNER_ID"))
     supabase_url = _req_env("SUPABASE_URL").rstrip("/")
     supabase_service_key = _req_env("SUPABASE_SERVICE_KEY")
     tts_api_url = _req_env("TTS_API_URL")
+
+    log_channel_id = _parse_optional_int("LOG_CHANNEL_ID")
+    log_channel_enabled = _parse_bool("LOG_CHANNEL_ENABLED", default=True) and log_channel_id is not None
 
     return Settings(
         bot_token=bot_token,
@@ -45,4 +67,6 @@ def load_settings() -> Settings:
         github_ref=os.environ.get("GITHUB_REF", "main").strip() or "main",
         webhook_secret=os.environ.get("WEBHOOK_SECRET", "").strip(),
         brand_name=os.environ.get("BRAND_NAME", "Team Dora").strip() or "Team Dora",
+        log_channel_id=log_channel_id,
+        log_channel_enabled=log_channel_enabled,
     )
