@@ -1,0 +1,10 @@
+__pycache__/
+*.py[cod]
+*.env
+.env.*
+*.mp3
+*.wav
+*.txt
+!requirements.txt
+.venv/
+venv/
