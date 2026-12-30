@@ -4,6 +4,7 @@ import asyncio
 import re
 from typing import Any
 from fastapi import FastAPI, Header, HTTPException, Request
+from fastapi.responses import Response
 import httpx
 
 from app.access_guard import AccessGuard
@@ -41,6 +42,18 @@ async def send_msg(chat_id: int, text: str, reply_markup: dict[str, Any] | None 
     if reply_markup:
         payload["reply_markup"] = reply_markup
     await tg_call("sendMessage", payload)
+
+
+async def _safe_run(coro: Any, label: str) -> None:
+    try:
+        await coro
+    except Exception as exc:
+        print(f"[TeamDora] {label} error: {type(exc).__name__}: {exc}", flush=True)
+        if db is not None:
+            try:
+                await db.log_error("webhook", type(exc).__name__, label)
+            except Exception:
+                pass
 
 
 async def archive_script_to_channel(
@@ -141,6 +154,16 @@ async def on_startup() -> None:
     settings = load_settings()
     db = Database(url=settings.supabase_url, service_key=settings.supabase_service_key)
     guard = AccessGuard(db=db, owner_id=settings.owner_id, bot_token=settings.bot_token)
+
+
+@app.get("/")
+async def root() -> dict[str, Any]:
+    return {"status": "ok", "brand": "Team Dora"}
+
+
+@app.get("/favicon.ico")
+async def favicon() -> Response:
+    return Response(status_code=204)
 
 
 @app.get("/health")
@@ -315,20 +338,23 @@ async def handle_text_message(chat_id: int, user_id: int, user_meta: dict[str, A
     job_id = str(job["id"])
 
     asyncio.create_task(
-        archive_script_to_channel(
-            user_id=user_id,
-            user_meta=user_meta,
-            job_id=job_id,
-            title=title,
-            voice_name=voice["display_name"],
-            quality=quality,
-            script_text=script_text,
+        _safe_run(
+            archive_script_to_channel(
+                user_id=user_id,
+                user_meta=user_meta,
+                job_id=job_id,
+                title=title,
+                voice_name=voice["display_name"],
+                quality=quality,
+                script_text=script_text,
+            ),
+            "archive",
         )
     )
 
     bot_settings = await db.get_settings()
     if not bot_settings.get("dispatch_paused"):
-        asyncio.create_task(trigger_github_worker("audio"))
+        asyncio.create_task(_safe_run(trigger_github_worker("audio"), "dispatch"))
 
     await send_msg(
         chat_id,
@@ -360,7 +386,7 @@ async def telegram_webhook(
         data = cq.get("data") or ""
         if chat_id and user_id:
             await tg_call("answerCallbackQuery", {"callback_query_id": cq.get("id")})
-            asyncio.create_task(handle_callback(int(chat_id), int(user_id), data))
+            asyncio.create_task(_safe_run(handle_callback(int(chat_id), int(user_id), data), "callback"))
         return {"ok": True}
 
     msg = update.get("message") or update.get("edited_message")
@@ -379,6 +405,8 @@ async def telegram_webhook(
             "first_name": from_user.get("first_name") or "",
             "last_name": from_user.get("last_name") or "",
         }
-        asyncio.create_task(handle_text_message(int(chat_id), int(user_id), user_meta, text))
+        asyncio.create_task(
+            _safe_run(handle_text_message(int(chat_id), int(user_id), user_meta, text), "text")
+        )
 
     return {"ok": True}
