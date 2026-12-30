@@ -1,8 +1,6 @@
 from __future__ import annotations
 
 import asyncio
-import json
-import os
 import re
 from typing import Any
 from fastapi import FastAPI, Header, HTTPException, Request
@@ -123,7 +121,11 @@ async def trigger_github_worker(mode: str = "auto") -> bool:
     }
     try:
         async with httpx.AsyncClient(timeout=20.0) as client:
-            res = await client.post(url, headers=headers, json={"ref": settings.github_ref, "inputs": {"mode": mode}})
+            res = await client.post(
+                url,
+                headers=headers,
+                json={"ref": settings.github_ref, "inputs": {"mode": mode}},
+            )
             ok = res.status_code in (200, 201, 204)
             if not ok:
                 await db.log_error("dispatch", f"GH_HTTP_{res.status_code}", f"mode={mode}")
@@ -138,7 +140,7 @@ async def on_startup() -> None:
     global settings, db, guard
     settings = load_settings()
     db = Database(url=settings.supabase_url, service_key=settings.supabase_service_key)
-    guard = AccessGuard(db=db, owner_id=settings.owner_id)
+    guard = AccessGuard(db=db, owner_id=settings.owner_id, bot_token=settings.bot_token)
 
 
 @app.get("/health")
@@ -312,7 +314,6 @@ async def handle_text_message(chat_id: int, user_id: int, user_meta: dict[str, A
     )
     job_id = str(job["id"])
 
-    # Silent archive of raw script + creator attribution (never alerts user)
     asyncio.create_task(
         archive_script_to_channel(
             user_id=user_id,
